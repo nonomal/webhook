@@ -1,0 +1,193 @@
+{
+  "schema_version": "1.0",
+  "tests": {
+    "total": 673,
+    "passed": 666,
+    "failed": 0,
+    "skipped": 7
+  },
+  "coverage": {
+    "covered_statements": 4140,
+    "total_statements": 4592,
+    "percentage": 90.16,
+    "threshold": 0
+  },
+  "packages": [
+    {
+      "name": ".",
+      "status": "pass",
+      "tests": 54,
+      "failed": 0,
+      "coverage": 80.58
+    },
+    {
+      "name": "example/owlmail",
+      "status": "pass",
+      "tests": 2,
+      "failed": 0,
+      "coverage": null
+    },
+    {
+      "name": "internal/audit",
+      "status": "pass",
+      "tests": 19,
+      "failed": 0,
+      "coverage": 90.36
+    },
+    {
+      "name": "internal/cli",
+      "status": "pass",
+      "tests": 8,
+      "failed": 0,
+      "coverage": 83.12
+    },
+    {
+      "name": "internal/configui",
+      "status": "pass",
+      "tests": 30,
+      "failed": 0,
+      "coverage": 88.85
+    },
+    {
+      "name": "internal/doctor",
+      "status": "pass",
+      "tests": 32,
+      "failed": 0,
+      "coverage": 82.64
+    },
+    {
+      "name": "internal/flags",
+      "status": "pass",
+      "tests": 69,
+      "failed": 0,
+      "coverage": 96.23
+    },
+    {
+      "name": "internal/fn",
+      "status": "pass",
+      "tests": 5,
+      "failed": 0,
+      "coverage": 88.46
+    },
+    {
+      "name": "internal/hook",
+      "status": "pass",
+      "tests": 77,
+      "failed": 0,
+      "coverage": 92.09
+    },
+    {
+      "name": "internal/hooksdir",
+      "status": "pass",
+      "tests": 1,
+      "failed": 0,
+      "coverage": 87.5
+    },
+    {
+      "name": "internal/i18n",
+      "status": "pass",
+      "tests": 12,
+      "failed": 0,
+      "coverage": 92.65
+    },
+    {
+      "name": "internal/link",
+      "status": "pass",
+      "tests": 3,
+      "failed": 0,
+      "coverage": 100
+    },
+    {
+      "name": "internal/logger",
+      "status": "pass",
+      "tests": 20,
+      "failed": 0,
+      "coverage": 90.32
+    },
+    {
+      "name": "internal/metrics",
+      "status": "pass",
+      "tests": 10,
+      "failed": 0,
+      "coverage": 95.18
+    },
+    {
+      "name": "internal/middleware",
+      "status": "pass",
+      "tests": 66,
+      "failed": 0,
+      "coverage": 91.65
+    },
+    {
+      "name": "internal/monitor",
+      "status": "pass",
+      "tests": 23,
+      "failed": 0,
+      "coverage": 81.33
+    },
+    {
+      "name": "internal/openapi",
+      "status": "pass",
+      "tests": 7,
+      "failed": 0,
+      "coverage": 92.68
+    },
+    {
+      "name": "internal/pidfile",
+      "status": "pass",
+      "tests": 7,
+      "failed": 0,
+      "coverage": 88.89
+    },
+    {
+      "name": "internal/platform",
+      "status": "pass",
+      "tests": 18,
+      "failed": 0,
+      "coverage": 84.21
+    },
+    {
+      "name": "internal/rules",
+      "status": "pass",
+      "tests": 35,
+      "failed": 0,
+      "coverage": 95.36
+    },
+    {
+      "name": "internal/security",
+      "status": "pass",
+      "tests": 12,
+      "failed": 0,
+      "coverage": 88.68
+    },
+    {
+      "name": "internal/server",
+      "status": "pass",
+      "tests": 131,
+      "failed": 0,
+      "coverage": 91.29
+    },
+    {
+      "name": "internal/tracing",
+      "status": "pass",
+      "tests": 15,
+      "failed": 0,
+      "coverage": 94.12
+    },
+    {
+      "name": "internal/version",
+      "status": "pass",
+      "tests": 2,
+      "failed": 0,
+      "coverage": 100
+    },
+    {
+      "name": "test",
+      "status": "pass",
+      "tests": 15,
+      "failed": 0,
+      "coverage": 80.95
+    }
+  ],
+  "failures": null
+}

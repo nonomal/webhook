@@ -1,66 +1,129 @@
 # Welcome to WebHook! [中文文档](./README-zhCN.md)
 
-[![Release](https://github.com/soulteary/webhook/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/soulteary/webhook/actions/workflows/build.yml) [![CodeQL](https://github.com/soulteary/webhook/actions/workflows/codeql.yml/badge.svg)](https://github.com/soulteary/webhook/actions/workflows/codeql.yml) [![Security Scan](https://github.com/soulteary/webhook/actions/workflows/scan.yml/badge.svg)](https://github.com/soulteary/webhook/actions/workflows/scan.yml) [![Go Report Card](https://goreportcard.com/badge/github.com/soulteary/webhook)](https://goreportcard.com/report/github.com/soulteary/webhook)
+[![Go Test Coverage](./.github/coverage.svg)](./.github/go-test-report.md) [![Go Report Card](./.github/goreportcard.svg)](./.github/goreportcard-report.md) [![Release](https://github.com/soulteary/webhook/actions/workflows/build.yml/badge.svg)](https://github.com/soulteary/webhook/actions/workflows/build.yml) [![CodeQL](https://github.com/soulteary/webhook/actions/workflows/codeql.yml/badge.svg)](https://github.com/soulteary/webhook/actions/workflows/codeql.yml) [![Security Scan](https://github.com/soulteary/webhook/actions/workflows/scan.yml/badge.svg)](https://github.com/soulteary/webhook/actions/workflows/scan.yml) [![Benchmarks](https://github.com/soulteary/webhook/actions/workflows/benchmark.yml/badge.svg?branch=main)](https://github.com/soulteary/webhook/actions/workflows/benchmark.yml)
+
 
  <img src="./docs/logo/logo-600x600.jpg" alt="Webhook" align="left" width="180" />
  
- [WebHook][w] is a lightweight and customizable tool written in Go that enables you to effortlessly create HTTP WebHook services. With WebHook, you can execute predefined commands and flexibly pass data from HTTP requests (including headers, body, and parameters) to your configured commands or programs. It also supports triggering hooks based on specific conditions.
+ **WebHook** is a hardened and observable webhook-to-command runner for self-hosted, edge, and private-network environments. It keeps compatibility with [adnanh/webhook](https://github.com/adnanh/webhook) hook definitions while adding production controls for command execution, traffic, auditing, and telemetry.
 
-For example, if you're using GitHub or Gitea, you can set up a hook with WebHook to automatically update your deployed program whenever you push changes to a specific branch of your project.
+## ✨ Key Features
 
-If you use Discord, Slack, or other messaging platforms, you can create an "Outgoing Webhook Integration" or "Slash Command" to run various commands on your server. You can then use the "Incoming Webhook Integration" feature of your messaging tool to report the execution results directly to you or your conversation channel.
+- 🔒 **Security First**: Command path whitelisting, argument validation, strict mode, and secure logging
+- ⚡ **High Performance**: Configurable concurrency, rate limiting (including Redis-backed distributed), and optimized request handling
+- 🎯 **Flexible Configuration**: Support for JSON and YAML configuration files with Go template support
+- 🔐 **Advanced Authentication**: Multiple trigger rule types including HMAC signature validation, IP whitelisting, and custom rules
+- 📊 **Observability**: Built-in Prometheus metrics, health check endpoint, optional OpenAPI spec (for Swagger/client generation), OpenTelemetry tracing, audit logging, and comprehensive logging
+- 🐳 **Container Ready**: Official Docker images with multiple variants
+- 🌍 **Internationalization**: Full support for English and Chinese documentation
+- 🔄 **Hot Reload**: Update hook configurations without restarting the server
 
-The [WebHook][w] project has a straightforward goal: **to do exactly what it's designed for.**
+## 🚀 Use Cases
 
-- Receive requests
-- Parse request headers, body, and parameters
-- Verify if the hook's execution rules are met
-- Pass specified parameters to the designated command via command-line arguments or environment variables
+- **CI/CD Automation**: Automatically deploy applications when code is pushed to specific branches
+- **Service Integration**: Connect GitHub, GitLab, Gitea, and other services to your infrastructure
+- **ChatOps**: Integrate with Slack, Discord, or other messaging platforms to run commands via chat
+- **Monitoring & Alerts**: Trigger automated responses to system events and alerts
+- **Custom Workflows**: Build custom automation workflows tailored to your needs
 
-The specific commands - whether processing data, storing information, or controlling devices - are entirely up to you. WebHook's role is to accept and execute instructions at the appropriate time.
+## 🎯 How It Works
 
-# Getting Started
+WebHook follows a simple, focused approach:
 
-Let's explore how to download the executable program and quickly set it up to connect various applications.
+1. **Receive** HTTP requests (GET, POST, etc.)
+2. **Parse** request headers, body, and parameters
+3. **Validate** trigger rules and conditions
+4. **Execute** configured commands with request data passed as arguments or environment variables
 
-## Software Installation: Downloading Pre-built Programs
+The commands you execute are entirely up to you - from simple scripts to complex automation workflows.
+
+## Compatibility and Scope
+
+| Area | Compatibility / behavior |
+|---|---|
+| Hook definitions | Existing adnanh/webhook JSON and YAML definitions are a compatibility target and should normally load unchanged. Validate before every upgrade. |
+| Historical defaults | The default `compat` profile preserves the existing permissive HTTP-method and opt-in security behavior. |
+| Production defaults | `-profile secure` enables POST-only hooks, strict argument checks, rate limiting, request IDs, and audit logging; it also requires `-allowed-command-paths`. |
+| Deliberate boundary | WebHook controls local command execution. It is not a durable delivery platform and does not promise persistent queues, retries, DLQs, or restart recovery. |
+
+# 🚀 Quick Start
+
+Get up and running with WebHook in minutes.
+
+## Installation
+
+### Option 1: Homebrew or Go install
+
+```bash
+brew install soulteary/tap/webhook
+
+# Or install directly with the Go toolchain
+go install github.com/soulteary/webhook@latest
+```
+
+### Option 2: Pre-built Binaries
 
 [![](.github/release.png)](https://github.com/soulteary/webhook/releases)
 
-WebHook offers pre-built executable programs for various operating systems and architectures. You can download the version suitable for your platform from the [Releases page on GitHub](https://github.com/soulteary/webhook/releases).
+Download pre-built binaries for Linux and macOS from the [Releases page](https://github.com/soulteary/webhook/releases).
 
-## Software Installation: Docker
+### Option 3: Docker
 
 ![](.github/dockerhub.png)
 
-You can use any of the following commands to download the automatically built executable program image:
-
 ```bash
+# Latest stable core image
 docker pull soulteary/webhook:latest
-docker pull soulteary/webhook:3.6.3
+
+# Minimal scratch image (the unprefixed 7.4.2 tag is an alias)
+docker pull soulteary/webhook:core-7.4.2
+
+# Shell-script runtime
+docker pull soulteary/webhook:runner-7.4.2
+
+# Runtime with debugging and network tools
+docker pull soulteary/webhook:extended-7.4.2
 ```
 
-For an extended version of the image that includes debugging tools, use:
+| Variant | Contents | Intended use |
+|---|---|---|
+| `core` | `scratch`, CA certificates, and the static WebHook binary; no shell | Smallest production image for hooks that execute mounted static binaries |
+| `runner` | Alpine, BusyBox utilities, Bash, and CA certificates | Normal shell-script hooks without bundled debugging clients |
+| `extended` | `runner` plus curl, jq, and yq | Troubleshooting and scripts that explicitly need these tools |
+
+All release variants run as UID/GID `65532` from `/var/lib/webhook`. The unprefixed `<version>` and `latest` tags point to `core`. The historical `extend-<version>` name remains a compatibility alias for `extended-<version>` since 7.2.0, but new deployments should use `extended-*`.
+
+Prefer `core` or `runner` in production. `extended` has a deliberately larger package set and attack surface; do not select it only for interactive convenience. Ensure mounted hooks, commands, and audit paths are readable or writable by UID/GID `65532`. See [Container images](docs/en-US/Container-Images.md) for the complete tag and migration contract.
+
+For a signed request you can run immediately, use the [60-second Docker Compose quickstart](example/quickstart/).
+
+### Option 4: Build from Source
 
 ```bash
-docker pull soulteary/webhook:extend-3.6.3
+git clone https://github.com/soulteary/webhook.git
+cd webhook
+go build
 ```
 
-You can then build and refine the runtime environment required for your commands based on this image.
+## Configuration
 
-## Program Configuration
+**📚 For complete documentation, see the [versioned documentation site](https://soulteary.github.io/webhook/), [English Documentation](./docs/en-US/), or [Chinese Documentation](./docs/zh-CN/).**
 
-**We recommend reading the complete documentation to fully understand the program's capabilities. [English Documentation](./docs/en-US/), [Chinese Documentation](./docs/zh-CN/)**
+Create, validate, and diagnose a configuration before starting the server:
 
----
+```bash
+webhook init
+WEBHOOK_SECRET='replace-with-a-random-secret' webhook validate --strict -template -hooks hooks/hooks.yaml
+WEBHOOK_SECRET='replace-with-a-random-secret' webhook doctor --strict -template -hooks hooks/hooks.yaml
+```
 
-Let's define some hooks for [webhook][w] to provide HTTP services.
+The [Hook JSON Schema](schema/hooks.schema.json) enables editor completion and unknown-field detection. See [Configuration tools](docs/en-US/Configuration-Tools.md) for VS Code setup and command details.
 
-[webhook][w] supports both JSON and YAML configuration files. We'll start with JSON configuration.
+### Basic Example
 
-Create an empty file named `hooks.json`. This file will contain an array of hooks that [webhook][w] will start as HTTP services. For detailed information on hook properties and usage, please refer to the [Hook Definition page](docs/en-US/Hook-Definition.md).
+By default, webhook scans config files from the `./hooks` directory. Create `./hooks/hooks.yaml` (or `./hooks/hooks.json`) to define your webhooks:
 
-Here's a simple hook named `redeploy-webhook` that runs a redeployment script located at `/var/scripts/redeploy.sh`:
+**Example: Simple Deployment Hook**
 
 ```json
 [
@@ -80,51 +143,132 @@ If you prefer YAML, the equivalent `hooks.yaml` file would look like this:
   command-working-directory: "/var/webhook"
 ```
 
-To run [webhook][w], use the following command:
+### Running WebHook (default directory mode)
 
 ```bash
-$ /path/to/webhook -hooks hooks.json -verbose
+./webhook -verbose
 ```
 
-The program will start on the default port `9000` and provide a publicly accessible HTTP service address:
+The server will start on port `9000` by default. Your hook will be available at:
 
-```bash
+```
 http://yourserver:9000/hooks/redeploy-webhook
 ```
 
-To learn how to customize IP, port, and other settings when starting [webhook][w], check out the [webhook parameters](docs/en-US/Webhook-Parameters.md) documentation.
+Single-file mode is still supported when explicitly set:
 
-Any HTTP `GET` or `POST` request to the service address will trigger the redeploy script.
+```bash
+./webhook -hooks hooks.json -verbose
+```
 
-To enhance security and prevent unauthorized access, you can use the "trigger-rule" property to specify exact conditions for hook triggering. For a detailed list of available rules and their usage, please refer to [Hook Rules](docs/en-US/Hook-Rules.md).
+### Securing Your Hooks
 
-## Form Data
+**Important**: The example above has no authentication. Always use trigger rules in production!
 
-[webhook][w] offers limited parsing support for form data, including both values and files. For more details on how form data is handled, please refer to the [Form Data](docs/en-US/Form-Data.md) documentation.
+**Example: Secure Hook with an HMAC Header**
 
-## Templates
+```json
+[
+  {
+    "id": "secure-deploy",
+    "execute-command": "/var/scripts/deploy.sh",
+    "http-methods": ["POST"],
+    "trigger-rule": {
+      "match": {
+        "type": "payload-hmac-sha256",
+        "secret": "replace-with-a-long-random-secret",
+        "parameter": {
+          "source": "header",
+          "name": "X-Webhook-Signature"
+        }
+      }
+    }
+  }
+]
+```
 
-[webhook][w] supports parsing the hook configuration file as a Go template when using the `-template` [command line argument](docs/en-US/Webhook-Parameters.md). For more information on template usage, see [Templates](docs/en-US/Templates.md).
+Start with the secure profile (the command allowlist is mandatory for this profile):
 
-## Using HTTPS
+```bash
+./webhook -profile secure \
+  -allowed-command-paths=/var/scripts \
+  -hooks hooks.json
+```
 
-While [webhook][w] serves using HTTP by default, we recommend using a reverse proxy or a service like Traefik to provide HTTPS service for enhanced security.
+Send the exact request body with `X-Webhook-Signature: sha256=<hex HMAC-SHA256>`. Prefer loading the secret from an environment variable through a [configuration template](docs/en-US/Templates.md) instead of committing it. Unlike query-string tokens, the signature is not copied into URLs, access logs, or browser history.
 
-## Cross-Origin CORS Request Headers
+For more security options, see:
+- [Security Best Practices](docs/en-US/Security-Best-Practices.md) - Comprehensive security guide
+- [Hook Rules](docs/en-US/Hook-Rules.md) - All available trigger rules
+- [Security Policy](SECURITY.md) - Built-in security features
 
-To set CORS headers, use the `-header name=value` flag when starting [webhook][w]. This will ensure the appropriate CORS headers are returned with each response.
+## Additional Features
 
-## Usage Examples
+- **Form Data Support**: Parse multipart form data and file uploads - see [Form Data](docs/en-US/Referencing-Request-Values.md)
+- **Template Support**: Use Go templates in configuration files with `-template` flag - see [Templates](docs/en-US/Templates.md)
+- **Config UI**: Same binary, behavior by flags. Enable config generator Web UI with `-config-ui` (recommend debugging or intranet only). It runs on the same server port (default `9000`) and can be mounted with `-config-ui-path` (trailing slash normalized). In directory mode (default `./hooks` or explicit `-hooks-dir`), the UI can save generated configs directly to that directory and you can validate by calling the generated endpoint immediately after save. In explicit single-file mode (`-hooks`), generation/download still works but save-to-directory is not exposed. The `-urlprefix` value is used for the call URL shown in the UI. See [Webhook Parameters](docs/en-US/Webhook-Parameters.md) and [Config UI](cmd/README.md).
+- **OwlMail integration**: Receive signed email events from [OwlMail](https://github.com/soulteary/owlmail), verify the request body with HMAC-SHA256, map delivery metadata for correlation, and run controlled commands. See the [integration guide](docs/en-US/OwlMail-Integration.md) and [runnable example](example/owlmail/).
+- **Provider recipes**: CI-verified GitHub, GitLab, Gitea, Harbor, and Alertmanager configurations are available in [example/providers](example/providers/).
+- **HTTPS**: Use a reverse proxy (nginx, Traefik, Caddy) for HTTPS support
+- **CORS**: Set custom headers including CORS headers with `-header name=value`
+- **Hot Reload**: Update configurations without restarting using `-hotreload` or `kill -USR1`
 
-Explore various creative uses of WebHook in our [Hook Examples](docs/en-US/Hook-Examples.md) documentation.
+For more examples and use cases, check out [Hook Examples](docs/en-US/Hook-Examples.md). Example configs and setups (hooks, Lark, multi-webhook, and OwlMail) are in the [example/](example/) directory.
 
-# Our Motivation
+## Documentation
 
-We decided to fork this open-source software for two main reasons:
+### Core Documentation
+- [Hook Definition](docs/en-US/Hook-Definition.md) - Complete hook configuration reference
+- [Config UI](cmd/README.md) - Config generator (enable with `go run . -config-ui`)
+- [OwlMail Integration](docs/en-US/OwlMail-Integration.md) - Signed email-event forwarding with a runnable Compose example
+- [Hook Rules](docs/en-US/Hook-Rules.md) - Trigger rules and conditions
+- [Webhook Parameters](docs/en-US/Webhook-Parameters.md) - Command-line arguments and configuration
+- [Templates](docs/en-US/Templates.md) - Using Go templates in configurations
+- [Referencing Request Values](docs/en-US/Referencing-Request-Values.md) - Accessing request data
+- [Hook Examples](docs/en-US/Hook-Examples.md) - Practical examples and use cases
 
-1. To address security issues and outdated dependencies in the original version.
-2. To incorporate community-contributed features and improvements that were not merged into the original repository.
+### Advanced Topics
+- [API Reference](docs/en-US/API-Reference.md) - Complete API documentation with all endpoints
+- [Security Best Practices](docs/en-US/Security-Best-Practices.md) - Comprehensive security guide
+- [Performance Tuning](docs/en-US/Performance-Tuning.md) - Performance optimization guide
+- [Testing Guide](docs/en-US/Testing-Guide.md) - How to run tests, generate coverage reports, and key testing scenarios
+- [Troubleshooting](docs/en-US/Troubleshooting.md) - Common issues and solutions
+- [Migration Guide](docs/en-US/Migration-Guide.md) - Upgrading from previous versions
+- [Release Guide](docs/en-US/Release-Guide.md) - Maintainer sequence for publishing a version safely
 
-Our goal is to make WebHook more reliable, secure, and user-friendly, including improved documentation for our Chinese users.
+### Security
+- [Security Policy](SECURITY.md) - Security features and vulnerability reporting
+
+### Release Integrity
+
+Tagged releases publish SPDX SBOMs, a keyless Sigstore bundle for the checksum file, signed multi-architecture container manifests, and GitHub build-provenance attestations. Examples:
+
+```bash
+gh attestation verify webhook_7.4.2_linux_amd64.tar.gz -R soulteary/webhook
+
+cosign verify-blob \
+  --bundle webhook_7.4.2_checksums.txt.sigstore.json \
+  --certificate-identity-regexp='^https://github.com/soulteary/webhook/.github/workflows/build.yml@refs/tags/.+$' \
+  --certificate-oidc-issuer='https://token.actions.githubusercontent.com' \
+  webhook_7.4.2_checksums.txt
+
+cosign verify \
+  --certificate-identity='https://github.com/soulteary/webhook/.github/workflows/build.yml@refs/tags/7.4.2' \
+  --certificate-oidc-issuer='https://token.actions.githubusercontent.com' \
+  ghcr.io/soulteary/webhook:runner-7.4.2
+```
+
+## About This Fork
+
+This project is a maintained fork of the original [webhook](https://github.com/adnanh/webhook) project. Current supported versions are 7.x; see [SECURITY.md](SECURITY.md) for the version support table.
+
+The fork is focused on:
+
+- **Security**: Regular security updates, vulnerability fixes, and enhanced security features
+- **Maintenance**: Active development, dependency updates, and bug fixes
+- **Features**: Community-driven improvements and new features
+- **Documentation**: Comprehensive documentation in both English and Chinese
+
+We aim to provide a reliable, secure, and well-maintained webhook server for the community.
 
 [w]: https://github.com/soulteary/webhook

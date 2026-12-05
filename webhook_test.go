@@ -21,6 +21,10 @@ import (
 )
 
 func TestWebhook(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Skip tests that require Unix-specific features on Windows")
+	}
+
 	hookecho, cleanupHookecho := buildHookecho(t)
 	defer cleanupHookecho()
 
@@ -33,8 +37,36 @@ func TestWebhook(t *testing.T) {
 
 		for _, tt := range hookHandlerTests {
 			t.Run(tt.desc+"@"+hookTmpl, func(t *testing.T) {
+				// Special handling for static-params-name-space test
+				var testConfigPath string
+				var testCleanupFn func()
+				if tt.id == "static-params-name-space" {
+					if runtime.GOOS == "windows" {
+						t.Skip("Skipping on Windows")
+					}
+					// Create a temporary script with space in filename
+					// Use hookecho to ensure output and verify argument passing
+					tempDir := t.TempDir()
+					scriptPath := filepath.Join(tempDir, "with space")
+					// Create a wrapper script that calls hookecho with arguments
+					scriptContent := fmt.Sprintf("#!/bin/sh\n%s \"$@\"\n", hookecho)
+					if err := os.WriteFile(scriptPath, []byte(scriptContent), 0o755); err != nil {
+						t.Fatalf("Failed to create script: %v", err)
+					}
+
+					// Generate config with the script path
+					extraData := map[string]string{
+						"ScriptWithSpace": scriptPath,
+						"TempDir":         tempDir,
+					}
+					testConfigPath, testCleanupFn = genConfigWithData(t, hookecho, hookTmpl, extraData)
+					defer testCleanupFn()
+				} else {
+					testConfigPath = configPath
+				}
+
 				ip, port := serverAddress(t)
-				args := []string{fmt.Sprintf("-hooks=%s", configPath), fmt.Sprintf("-ip=%s", ip), fmt.Sprintf("-port=%s", port), "-debug"}
+				args := []string{fmt.Sprintf("-hooks=%s", testConfigPath), fmt.Sprintf("-ip=%s", ip), fmt.Sprintf("-port=%s", port), "-debug"}
 
 				if len(tt.cliMethods) != 0 {
 					args = append(args, "-http-methods="+strings.Join(tt.cliMethods, ","))
@@ -64,10 +96,13 @@ func TestWebhook(t *testing.T) {
 				for k, v := range tt.headers {
 					req.Header.Add(k, v)
 				}
+				// Only set Content-Type from tt.contentType when not already in tt.headers
+				// (e.g. "unsupported content type error" sends Content-Type via headers)
+				if _, ok := tt.headers["Content-Type"]; !ok {
+					req.Header.Add("Content-Type", tt.contentType)
+				}
 
 				var res *http.Response
-
-				req.Header.Add("Content-Type", tt.contentType)
 				req.ContentLength = int64(len(tt.body))
 
 				client := &http.Client{}
@@ -77,7 +112,7 @@ func TestWebhook(t *testing.T) {
 				}
 
 				body, err := io.ReadAll(res.Body)
-				res.Body.Close()
+				_ = res.Body.Close()
 				if err != nil {
 					t.Errorf("POST %q: failed to ready body: %s", tt.desc, err)
 				}
@@ -124,7 +159,7 @@ func buildHookecho(t *testing.T) (binPath string, cleanupFn func()) {
 	}
 	defer func() {
 		if cleanupFn == nil {
-			os.RemoveAll(tmp)
+			_ = os.RemoveAll(tmp)
 		}
 	}()
 
@@ -138,10 +173,14 @@ func buildHookecho(t *testing.T) (binPath string, cleanupFn func()) {
 		t.Fatalf("Building hookecho: %v", err)
 	}
 
-	return binPath, func() { os.RemoveAll(tmp) }
+	return binPath, func() { _ = os.RemoveAll(tmp) }
 }
 
 func genConfig(t *testing.T, bin, hookTemplate string) (configPath string, cleanupFn func()) {
+	return genConfigWithData(t, bin, hookTemplate, nil)
+}
+
+func genConfigWithData(t *testing.T, bin, hookTemplate string, extraData map[string]string) (configPath string, cleanupFn func()) {
 	tmpl := template.Must(template.ParseFiles(hookTemplate))
 
 	tmp, err := os.MkdirTemp("", "webhook-config-")
@@ -150,7 +189,7 @@ func genConfig(t *testing.T, bin, hookTemplate string) (configPath string, clean
 	}
 	defer func() {
 		if cleanupFn == nil {
-			os.RemoveAll(tmp)
+			_ = os.RemoveAll(tmp)
 		}
 	}()
 
@@ -161,18 +200,35 @@ func genConfig(t *testing.T, bin, hookTemplate string) (configPath string, clean
 	if err != nil {
 		t.Fatalf("Creating config template: %v", err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
-	data := struct{ Hookecho string }{filepath.FromSlash(bin)}
+	data := struct {
+		Hookecho        string
+		ScriptWithSpace string
+		TempDir         string
+	}{
+		Hookecho: filepath.FromSlash(bin),
+	}
 	if runtime.GOOS == "windows" {
 		// Simulate escaped backslashes on Windows.
-		data.Hookecho = strings.Replace(data.Hookecho, `\`, `\\`, -1)
+		data.Hookecho = strings.ReplaceAll(data.Hookecho, `\`, `\\`)
 	}
+
+	// Add extra data if provided
+	if extraData != nil {
+		if scriptPath, ok := extraData["ScriptWithSpace"]; ok {
+			data.ScriptWithSpace = scriptPath
+		}
+		if tempDir, ok := extraData["TempDir"]; ok {
+			data.TempDir = tempDir
+		}
+	}
+
 	if err := tmpl.Execute(file, data); err != nil {
 		t.Fatalf("Executing template: %v", err)
 	}
 
-	return path, func() { os.RemoveAll(tmp) }
+	return path, func() { _ = os.RemoveAll(tmp) }
 }
 
 func buildWebhook(t *testing.T) (binPath string, cleanupFn func()) {
@@ -182,7 +238,7 @@ func buildWebhook(t *testing.T) (binPath string, cleanupFn func()) {
 	}
 	defer func() {
 		if cleanupFn == nil {
-			os.RemoveAll(tmp)
+			_ = os.RemoveAll(tmp)
 		}
 	}()
 
@@ -196,7 +252,7 @@ func buildWebhook(t *testing.T) (binPath string, cleanupFn func()) {
 		t.Fatalf("Building webhook: %v", err)
 	}
 
-	return binPath, func() { os.RemoveAll(tmp) }
+	return binPath, func() { _ = os.RemoveAll(tmp) }
 }
 
 func serverAddress(t *testing.T) (string, string) {
@@ -207,7 +263,7 @@ func serverAddress(t *testing.T) (string, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	host, port, err := net.SplitHostPort(ln.Addr().String())
 	if err != nil {
 		t.Fatalf("Failed to split network address: %v", err)
@@ -226,17 +282,31 @@ const pollInterval = 200 * time.Millisecond
 
 func waitForServer(t *testing.T, url string, status int, timeout time.Duration) {
 	deadline := time.Now().Add(timeout)
+	client := &http.Client{
+		Timeout: pollInterval * 2,
+	}
+
+	var lastErr error
 	for time.Now().Before(deadline) {
 		time.Sleep(pollInterval)
-		res, err := http.Get(url)
+		res, err := client.Get(url)
 		if err != nil {
+			lastErr = err
 			continue
 		}
-		if res.StatusCode == status {
+		// Always close the response body to prevent resource leaks
+		statusCode := res.StatusCode
+		_ = res.Body.Close()
+
+		if statusCode == status {
 			return
 		}
 	}
-	t.Fatalf("Server failed to respond in %v", timeout)
+
+	if lastErr != nil {
+		t.Fatalf("Server failed to respond in %v, last error: %v", timeout, lastErr)
+	}
+	t.Fatalf("Server failed to respond in %v (expected status %d)", timeout, status)
 }
 
 func killAndWait(cmd *exec.Cmd) {
@@ -244,8 +314,8 @@ func killAndWait(cmd *exec.Cmd) {
 		return
 	}
 
-	cmd.Process.Kill()
-	cmd.Wait()
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
 }
 
 // webhookEnv returns the process environment without any existing hook
@@ -1079,8 +1149,8 @@ env: HOOK_head_commit.timestamp=2013-03-12T08:14:29-07:00
 
 	// test with disallowed global HTTP method
 	{"global disallowed method", "bitbucket", []string{"Post "}, "GET", nil, `{}`, "application/json", false, http.StatusMethodNotAllowed, ``, ``},
-	// test with disallowed HTTP method
-	{"disallowed method", "github", nil, "Get", nil, `{}`, "application/json", false, http.StatusMethodNotAllowed, ``, ``},
+	// test with disallowed HTTP method (use canonical "GET" so request reaches handler; fasthttp returns 400 for "Get")
+	{"disallowed method", "github", nil, "GET", nil, `{}`, "application/json", false, http.StatusMethodNotAllowed, ``, ``},
 	// test with custom return code
 	{"empty payload", "github", nil, "POST", nil, "application/json", `{}`, false, http.StatusBadRequest, `Hook rules were not satisfied.`, ``},
 	// test with custom invalid http code, should default to 200 OK
@@ -1100,6 +1170,7 @@ env: HOOK_head_commit.timestamp=2013-03-12T08:14:29-07:00
 	{"static params should pass", "static-params-ok", nil, "POST", nil, "application/json", `{}`, false, http.StatusOK, "arg: passed\n", `(?s)command output: arg: passed`},
 	{"command with space logs warning", "warn-on-space", nil, "POST", nil, "application/json", `{}`, false, http.StatusInternalServerError, "Error occurred while executing the hook's command. Please check your logs for more details.", `(?s)error in exec:.*use 'pass[-]arguments[-]to[-]command' to specify args`},
 	{"unsupported content type error", "github", nil, "POST", map[string]string{"Content-Type": "nonexistent/format"}, "application/json", `{}`, false, http.StatusBadRequest, `Hook rules were not satisfied.`, `(?s)error parsing body payload due to unsupported content type header:`},
+	{"static params with space in filename", "static-params-name-space", nil, "POST", nil, "application/json", `{}`, false, http.StatusOK, "arg: passed\n", `(?s)command output: .*static-params-name-space`},
 }
 
 // buffer provides a concurrency-safe bytes.Buffer to tests above.

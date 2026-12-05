@@ -2,33 +2,27 @@ package hook
 
 import (
 	"bytes"
-	"crypto/hmac"
-	"path/filepath"
-
-	// #nosec
-	"crypto/sha1"
-	"crypto/sha256"
-	"crypto/sha512"
-	"crypto/subtle"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash"
-	"log"
+	"io"
 	"math"
 	"net"
 	"net/textproto"
 	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"text/template"
 	"time"
 
 	"github.com/invopop/yaml"
+	secure "github.com/soulteary/secure-kit/v2"
+	"github.com/soulteary/webhook/internal/logger"
 )
 
 // Constants used to specify the parameter source
@@ -147,8 +141,9 @@ func (e *ParseError) Error() string {
 // ExtractCommaSeparatedValues will extract the values matching the key.
 func ExtractCommaSeparatedValues(source, prefix string) []string {
 	parts := strings.Split(source, ",")
-	values := make([]string, 0)
+	values := make([]string, 0, len(parts))
 	for _, part := range parts {
+		part = strings.TrimSpace(part)
 		if strings.HasPrefix(part, prefix) {
 			values = append(values, strings.TrimPrefix(part, prefix))
 		}
@@ -158,84 +153,88 @@ func ExtractCommaSeparatedValues(source, prefix string) []string {
 }
 
 // ExtractSignatures will extract all the signatures from the source.
+// This function delegates to secure-kit's ExtractSignatures for consistent behavior.
 func ExtractSignatures(source, prefix string) []string {
-	// If there are multiple possible matches, let the comma separated extractor
-	// do it's work.
-	if strings.Contains(source, ",") {
-		return ExtractCommaSeparatedValues(source, prefix)
-	}
-
-	// There were no commas, so just trim the prefix (if it even exists) and
-	// pass it back.
-	return []string{
-		strings.TrimPrefix(source, prefix),
-	}
+	return secure.ExtractSignatures(source, prefix)
 }
 
-// ValidateMAC will verify that the expected mac for the given hash will match
-// the one provided.
-func ValidateMAC(payload []byte, mac hash.Hash, signatures []string) (string, error) {
-	// Write the payload to the provided hash.
-	_, err := mac.Write(payload)
-	if err != nil {
-		return "", err
+// CheckPayloadSignature calculates and verifies SHA1 signature of the given payload
+// using secure-kit's HMAC verifier with constant-time comparison.
+func CheckPayloadSignature(payload []byte, secret, signature string) (string, error) {
+	if secret == "" {
+		return "", errors.New("signature validation secret can not be empty")
 	}
 
-	actualMAC := hex.EncodeToString(mac.Sum(nil))
+	// Create HMAC verifier using secure-kit
+	verifier := secure.NewHMACVerifier(secure.HMACSHA1, secret)
 
-	for _, signature := range signatures {
-		if hmac.Equal([]byte(signature), []byte(actualMAC)) {
-			return actualMAC, err
-		}
+	// Extract and verify signatures
+	signatures := ExtractSignatures(signature, "sha1=")
+	valid, actualMAC := verifier.VerifyAny(payload, signatures)
+
+	if valid {
+		return actualMAC, nil
 	}
 
 	e := &SignatureError{Signatures: signatures}
 	if len(payload) == 0 {
 		e.EmptyPayload = true
 	}
-
 	return actualMAC, e
 }
 
-// CheckPayloadSignature calculates and verifies SHA1 signature of the given payload
-func CheckPayloadSignature(payload []byte, secret, signature string) (string, error) {
-	if secret == "" {
-		return "", errors.New("signature validation secret can not be empty")
-	}
-
-	// Extract the signatures.
-	signatures := ExtractSignatures(signature, "sha1=")
-
-	// Validate the MAC.
-	return ValidateMAC(payload, hmac.New(sha1.New, []byte(secret)), signatures)
-}
-
 // CheckPayloadSignature256 calculates and verifies SHA256 signature of the given payload
+// using secure-kit's HMAC verifier with constant-time comparison.
 func CheckPayloadSignature256(payload []byte, secret, signature string) (string, error) {
 	if secret == "" {
 		return "", errors.New("signature validation secret can not be empty")
 	}
 
-	// Extract the signatures.
-	signatures := ExtractSignatures(signature, "sha256=")
+	// Create HMAC verifier using secure-kit
+	verifier := secure.NewHMACVerifier(secure.HMACSHA256, secret)
 
-	// Validate the MAC.
-	return ValidateMAC(payload, hmac.New(sha256.New, []byte(secret)), signatures)
+	// Extract and verify signatures
+	signatures := ExtractSignatures(signature, "sha256=")
+	valid, actualMAC := verifier.VerifyAny(payload, signatures)
+
+	if valid {
+		return actualMAC, nil
+	}
+
+	e := &SignatureError{Signatures: signatures}
+	if len(payload) == 0 {
+		e.EmptyPayload = true
+	}
+	return actualMAC, e
 }
 
 // CheckPayloadSignature512 calculates and verifies SHA512 signature of the given payload
+// using secure-kit's HMAC verifier with constant-time comparison.
 func CheckPayloadSignature512(payload []byte, secret, signature string) (string, error) {
 	if secret == "" {
 		return "", errors.New("signature validation secret can not be empty")
 	}
 
-	// Extract the signatures.
-	signatures := ExtractSignatures(signature, "sha512=")
+	// Create HMAC verifier using secure-kit
+	verifier := secure.NewHMACVerifier(secure.HMACSHA512, secret)
 
-	// Validate the MAC.
-	return ValidateMAC(payload, hmac.New(sha512.New, []byte(secret)), signatures)
+	// Extract and verify signatures
+	signatures := ExtractSignatures(signature, "sha512=")
+	valid, actualMAC := verifier.VerifyAny(payload, signatures)
+
+	if valid {
+		return actualMAC, nil
+	}
+
+	e := &SignatureError{Signatures: signatures}
+	if len(payload) == 0 {
+		e.EmptyPayload = true
+	}
+	return actualMAC, e
 }
 
+// CheckMSTeamsSignature verifies MS Teams webhook signatures using secure-kit.
+// MS Teams uses base64-encoded HMAC-SHA256 signatures.
 func CheckMSTeamsSignature(r *Request, signingKey string) (bool, error) {
 	if r.Headers == nil {
 		return false, nil
@@ -249,55 +248,62 @@ func CheckMSTeamsSignature(r *Request, signingKey string) (bool, error) {
 	if err != nil {
 		return false, errors.New("signature validation key must be valid base64")
 	}
+
 	// Check if a valid HMAC header was provided
-	if _, ok := r.Headers["Authorization"]; !ok {
+	authorization, ok := r.Headers["Authorization"].(string)
+	if !ok {
 		return false, nil
 	}
-	headerParts := strings.SplitN(r.Headers["Authorization"].(string), " ", 2)
+	headerParts := strings.SplitN(authorization, " ", 2)
 	if len(headerParts) != 2 || headerParts[0] != "HMAC" {
 		return false, errors.New("malformed 'Authorization' header")
 	}
 	providedSignature := headerParts[1]
 
-	mac := hmac.New(sha256.New, secret)
-	mac.Write(r.Body)
-	expectedSignature := base64.StdEncoding.EncodeToString(mac.Sum(nil))
-	if !hmac.Equal([]byte(providedSignature), []byte(expectedSignature)) {
+	// Use secure-kit for HMAC verification with base64 encoding
+	verifier := secure.NewHMACVerifierFromBytes(secure.HMACSHA256, secret)
+	if !verifier.VerifyBase64(r.Body, providedSignature) {
 		return false, &SignatureError{Signature: providedSignature}
 	}
 	return true, nil
 }
 
+// CheckScalrSignature verifies Scalr webhook signatures using secure-kit.
+// Scalr uses HMAC-SHA1 with the body and date header combined.
 func CheckScalrSignature(r *Request, signingKey string, checkDate bool) (bool, error) {
 	if r.Headers == nil {
 		return false, nil
 	}
 
 	// Check for the signature and date headers
-	if _, ok := r.Headers["X-Signature"]; !ok {
+	providedSignature, ok := r.Headers["X-Signature"].(string)
+	if !ok {
 		return false, nil
 	}
-	if _, ok := r.Headers["Date"]; !ok {
+	dateHeader, ok := r.Headers["Date"].(string)
+	if !ok {
 		return false, nil
 	}
 	if signingKey == "" {
 		return false, errors.New("signature validation signing key can not be empty")
 	}
 
-	providedSignature := r.Headers["X-Signature"].(string)
-	dateHeader := r.Headers["Date"].(string)
-	mac := hmac.New(sha1.New, []byte(signingKey))
-	mac.Write(r.Body)
-	mac.Write([]byte(dateHeader))
-	expectedSignature := hex.EncodeToString(mac.Sum(nil))
+	// Scalr combines body + date for signature, use secure-kit for HMAC.
+	// Build a fresh slice: appending to r.Body could write into its spare capacity.
+	combinedPayload := make([]byte, 0, len(r.Body)+len(dateHeader))
+	combinedPayload = append(combinedPayload, r.Body...)
+	combinedPayload = append(combinedPayload, dateHeader...)
+	expectedSignature := secure.ComputeHMACSHA1(combinedPayload, signingKey)
 
-	if !hmac.Equal([]byte(providedSignature), []byte(expectedSignature)) {
+	// Use constant-time comparison from secure-kit
+	if !secure.ConstantTimeEqual(providedSignature, expectedSignature) {
 		return false, &SignatureError{Signature: providedSignature}
 	}
 
 	if !checkDate {
 		return true, nil
 	}
+
 	// Example format: Fri 08 Sep 2017 11:24:32 UTC
 	date, err := time.Parse("Mon 02 Jan 2006 15:04:05 MST", dateHeader)
 	if err != nil {
@@ -331,10 +337,19 @@ func CheckIPWhitelist(remoteAddr, ipRange string) (bool, error) {
 	}
 
 	for _, r := range strings.Fields(ipRange) {
-		// Extract IP range in CIDR form.  If a single IP address is provided, turn it into CIDR form.
-
+		// Extract IP range in CIDR form. If a single IP address is provided, turn it into CIDR form.
 		if !strings.Contains(r, "/") {
-			r = r + "/32"
+			// The prefix length follows the entry's own address family, so a
+			// list mixing IPv4 and IPv6 entries works for clients of either.
+			entryIP := net.ParseIP(r)
+			if entryIP == nil {
+				return false, fmt.Errorf("invalid IP address '%s' in ip-whitelist", r)
+			}
+			if entryIP.To4() != nil {
+				r += "/32" // IPv4
+			} else {
+				r += "/128" // IPv6
+			}
 		}
 
 		_, cidr, err := net.ParseCIDR(r)
@@ -354,34 +369,39 @@ func CheckIPWhitelist(remoteAddr, ipRange string) (bool, error) {
 // (please note you should pass pointer to the map, because we're modifying it)
 // based on the passed string
 func ReplaceParameter(s string, params, value interface{}) bool {
-	if params == nil {
-		return false
+	if mapPtr, ok := params.(*map[string]interface{}); ok {
+		if mapPtr == nil {
+			return false
+		}
+		params = *mapPtr
 	}
 
-	if paramsValue := reflect.ValueOf(params); paramsValue.Kind() == reflect.Slice {
-		if paramsValueSliceLength := paramsValue.Len(); paramsValueSliceLength > 0 {
-			if p := strings.SplitN(s, ".", 2); len(p) > 1 {
-				index, err := strconv.ParseUint(p[0], 10, 64)
-
-				if err != nil || uint64(paramsValueSliceLength) <= index {
-					return false
-				}
-
-				return ReplaceParameter(p[1], params.([]interface{})[index], value)
-			}
+	switch node := params.(type) {
+	case []interface{}:
+		p := strings.SplitN(s, ".", 2)
+		index, err := strconv.ParseUint(p[0], 10, 64)
+		if err != nil || index >= uint64(len(node)) {
+			return false
 		}
-
-		return false
-	}
-
-	if p := strings.SplitN(s, ".", 2); len(p) > 1 {
-		if pValue, ok := params.(map[string]interface{})[p[0]]; ok {
-			return ReplaceParameter(p[1], pValue, value)
-		}
-	} else {
-		if _, ok := (*params.(*map[string]interface{}))[p[0]]; ok {
-			(*params.(*map[string]interface{}))[p[0]] = value
+		if len(p) == 1 {
+			node[index] = value
 			return true
+		}
+		return ReplaceParameter(p[1], node[index], value)
+
+	case map[string]interface{}:
+		if node == nil {
+			return false
+		}
+		// Raw key first, so keys that contain dots keep working.
+		if _, ok := node[s]; ok {
+			node[s] = value
+			return true
+		}
+		if p := strings.SplitN(s, ".", 2); len(p) > 1 {
+			if pValue, ok := node[p[0]]; ok {
+				return ReplaceParameter(p[1], pValue, value)
+			}
 		}
 	}
 
@@ -399,50 +419,66 @@ func GetParameter(s string, params interface{}) (interface{}, error) {
 	switch paramsValue.Kind() {
 	case reflect.Slice:
 		paramsValueSliceLength := paramsValue.Len()
-		if paramsValueSliceLength > 0 {
-
-			if p := strings.SplitN(s, ".", 2); len(p) > 1 {
-				index, err := strconv.ParseUint(p[0], 10, 64)
-
-				if err != nil || uint64(paramsValueSliceLength) <= index {
-					return nil, &ParameterNodeError{s}
-				}
-
-				return GetParameter(p[1], params.([]interface{})[index])
-			}
-
-			index, err := strconv.ParseUint(s, 10, 64)
-
-			if err != nil || uint64(paramsValueSliceLength) <= index {
-				return nil, &ParameterNodeError{s}
-			}
-
-			return params.([]interface{})[index], nil
+		if paramsValueSliceLength == 0 {
+			return nil, &ParameterNodeError{s}
 		}
 
-		return nil, &ParameterNodeError{s}
+		// Check if we need to traverse deeper
+		if p := strings.SplitN(s, ".", 2); len(p) > 1 {
+			index, err := strconv.ParseUint(p[0], 10, 64)
+			if err != nil || index > math.MaxInt || int(index) >= paramsValueSliceLength {
+				return nil, &ParameterNodeError{s}
+			}
+			items, ok := params.([]interface{})
+			if !ok {
+				return nil, &ParameterNodeError{s}
+			}
+			return GetParameter(p[1], items[index])
+		}
+
+		// Direct index access
+		index, err := strconv.ParseUint(s, 10, 64)
+		if err != nil || index > math.MaxInt || int(index) >= paramsValueSliceLength {
+			return nil, &ParameterNodeError{s}
+		}
+		items, ok := params.([]interface{})
+		if !ok {
+			return nil, &ParameterNodeError{s}
+		}
+		return items[index], nil
 
 	case reflect.Map:
+		paramsMap, ok := params.(map[string]interface{})
+		if !ok {
+			return nil, &ParameterNodeError{s}
+		}
 		// Check for raw key
-		if v, ok := params.(map[string]interface{})[s]; ok {
+		if v, ok := paramsMap[s]; ok {
 			return v, nil
 		}
 
 		// Check for dotted references
 		p := strings.Split(s, ".")
-		ref := ""
+		var refBuilder strings.Builder
 		for i := range p {
-			if i == 0 {
-				ref = p[i]
-			} else {
-				ref += "." + p[i]
+			if i > 0 {
+				refBuilder.WriteByte('.')
 			}
-			if pValue, ok := params.(map[string]interface{})[ref]; ok {
+			refBuilder.WriteString(p[i])
+			ref := refBuilder.String()
+			if pValue, ok := paramsMap[ref]; ok {
 				if i == len(p)-1 {
 					return pValue, nil
-				} else {
-					return GetParameter(strings.Join(p[i+1:], "."), pValue)
 				}
+				// Build remaining path for recursive call
+				var remainingBuilder strings.Builder
+				for j := i + 1; j < len(p); j++ {
+					if j > i+1 {
+						remainingBuilder.WriteByte('.')
+					}
+					remainingBuilder.WriteString(p[j])
+				}
+				return GetParameter(remainingBuilder.String(), pValue)
 			}
 		}
 	}
@@ -629,109 +665,93 @@ type Hook struct {
 // ParseJSONParameters decodes specified arguments to JSON objects and replaces the
 // string with the newly created object
 func (h *Hook) ParseJSONParameters(r *Request) []error {
-	errors := make([]error, 0)
+	if len(h.JSONStringParameters) == 0 {
+		return nil
+	}
 
+	var errs []error
 	for i := range h.JSONStringParameters {
 		arg, err := h.JSONStringParameters[i].Get(r)
 		if err != nil {
-			errors = append(errors, &ArgumentError{h.JSONStringParameters[i]})
-		} else {
-			var newArg map[string]interface{}
+			errs = append(errs, &ArgumentError{h.JSONStringParameters[i]})
+			continue
+		}
 
-			decoder := json.NewDecoder(strings.NewReader(string(arg)))
-			decoder.UseNumber()
+		var newArg map[string]interface{}
+		decoder := json.NewDecoder(strings.NewReader(arg))
+		decoder.UseNumber()
 
-			err := decoder.Decode(&newArg)
-			if err != nil {
-				errors = append(errors, &ParseError{err})
-				continue
-			}
+		if err := decoder.Decode(&newArg); err != nil {
+			errs = append(errs, &ParseError{err})
+			continue
+		}
 
-			var source *map[string]interface{}
+		var source *map[string]interface{}
+		key := h.JSONStringParameters[i].Name
 
-			switch h.JSONStringParameters[i].Source {
-			case SourceHeader:
-				source = &r.Headers
-			case SourcePayload:
-				source = &r.Payload
-			case SourceQuery, SourceQueryAlias:
-				source = &r.Query
-			}
+		switch h.JSONStringParameters[i].Source {
+		case SourceHeader:
+			source = &r.Headers
+			key = textproto.CanonicalMIMEHeaderKey(key)
+		case SourcePayload:
+			source = &r.Payload
+		case SourceQuery, SourceQueryAlias:
+			source = &r.Query
+		default:
+			errs = append(errs, &SourceError{h.JSONStringParameters[i]})
+			continue
+		}
 
-			if source != nil {
-				key := h.JSONStringParameters[i].Name
-
-				if h.JSONStringParameters[i].Source == SourceHeader {
-					key = textproto.CanonicalMIMEHeaderKey(h.JSONStringParameters[i].Name)
-				}
-
-				ReplaceParameter(key, source, newArg)
-			} else {
-				errors = append(errors, &SourceError{h.JSONStringParameters[i]})
-			}
+		if source != nil {
+			ReplaceParameter(key, source, newArg)
 		}
 	}
 
-	if len(errors) > 0 {
-		return errors
-	}
-
-	return nil
+	return errs
 }
 
 // ExtractCommandArguments creates a list of arguments, based on the
 // PassArgumentsToCommand property that is ready to be used with exec.Command()
 func (h *Hook) ExtractCommandArguments(r *Request) ([]string, []error) {
-	args := make([]string, 0)
-	errors := make([]error, 0)
-
+	args := make([]string, 0, 1+len(h.PassArgumentsToCommand))
 	args = append(args, h.ExecuteCommand)
 
+	var errs []error
 	for i := range h.PassArgumentsToCommand {
 		arg, err := h.PassArgumentsToCommand[i].Get(r)
 		if err != nil {
 			args = append(args, "")
-			errors = append(errors, &ArgumentError{h.PassArgumentsToCommand[i]})
+			errs = append(errs, &ArgumentError{h.PassArgumentsToCommand[i]})
 			continue
 		}
-
 		args = append(args, arg)
 	}
 
-	if len(errors) > 0 {
-		return args, errors
-	}
-
-	return args, nil
+	return args, errs
 }
 
 // ExtractCommandArgumentsForEnv creates a list of arguments in key=value
 // format, based on the PassEnvironmentToCommand property that is ready to be used
 // with exec.Command().
 func (h *Hook) ExtractCommandArgumentsForEnv(r *Request) ([]string, []error) {
-	args := make([]string, 0)
-	errors := make([]error, 0)
+	args := make([]string, 0, len(h.PassEnvironmentToCommand))
+	var errs []error
+
 	for i := range h.PassEnvironmentToCommand {
 		arg, err := h.PassEnvironmentToCommand[i].Get(r)
 		if err != nil {
-			errors = append(errors, &ArgumentError{h.PassEnvironmentToCommand[i]})
+			errs = append(errs, &ArgumentError{h.PassEnvironmentToCommand[i]})
 			continue
 		}
 
-		if h.PassEnvironmentToCommand[i].EnvName != "" {
-			// first try to use the EnvName if specified
-			args = append(args, h.PassEnvironmentToCommand[i].EnvName+"="+arg)
-		} else {
-			// then fallback on the name
-			args = append(args, EnvNamespace+h.PassEnvironmentToCommand[i].Name+"="+arg)
+		envName := h.PassEnvironmentToCommand[i].EnvName
+		if envName == "" {
+			envName = EnvNamespace + h.PassEnvironmentToCommand[i].Name
 		}
+		args = append(args, envName+"="+arg)
 	}
 
-	if len(errors) > 0 {
-		return args, errors
-	}
-
-	return args, nil
+	return args, errs
 }
 
 // FileParameter describes a pass-file-to-command instance to be stored as file
@@ -745,40 +765,40 @@ type FileParameter struct {
 // format, based on the PassFileToCommand property that is ready to be used
 // with exec.Command().
 func (h *Hook) ExtractCommandArgumentsForFile(r *Request) ([]FileParameter, []error) {
-	args := make([]FileParameter, 0)
-	errors := make([]error, 0)
+	args := make([]FileParameter, 0, len(h.PassFileToCommand))
+	var errs []error
+
 	for i := range h.PassFileToCommand {
 		arg, err := h.PassFileToCommand[i].Get(r)
 		if err != nil {
-			errors = append(errors, &ArgumentError{h.PassFileToCommand[i]})
+			errs = append(errs, &ArgumentError{h.PassFileToCommand[i]})
 			continue
 		}
 
-		if h.PassFileToCommand[i].EnvName == "" {
-			// if no environment-variable name is set, fall-back on the name
-			log.Printf("no ENVVAR name specified, falling back to [%s]", EnvNamespace+strings.ToUpper(h.PassFileToCommand[i].Name))
-			h.PassFileToCommand[i].EnvName = EnvNamespace + strings.ToUpper(h.PassFileToCommand[i].Name)
+		envName := h.PassFileToCommand[i].EnvName
+		if envName == "" {
+			envName = EnvNamespace + strings.ToUpper(h.PassFileToCommand[i].Name)
+			// 不回写 h：Hook 被并发请求共享，写入会造成数据竞争
+			logger.Debugf("no ENVVAR name specified, falling back to [%s]", envName)
 		}
 
 		var fileContent []byte
 		if h.PassFileToCommand[i].Base64Decode {
 			dec, err := base64.StdEncoding.DecodeString(arg)
 			if err != nil {
-				log.Printf("error decoding string [%s]", err)
+				logger.Errorf("error decoding base64 string for hook %s (parameter: %s, arg_length: %d): %v", h.ID, h.PassFileToCommand[i].Name, len(arg), err)
+				errs = append(errs, fmt.Errorf("base64 decode error for parameter %s: %w", h.PassFileToCommand[i].Name, err))
+				continue
 			}
-			fileContent = []byte(dec)
+			fileContent = dec
 		} else {
 			fileContent = []byte(arg)
 		}
 
-		args = append(args, FileParameter{EnvName: h.PassFileToCommand[i].EnvName, Data: fileContent})
+		args = append(args, FileParameter{EnvName: envName, Data: fileContent})
 	}
 
-	if len(errors) > 0 {
-		return args, errors
-	}
-
-	return args, nil
+	return args, errs
 }
 
 // Hooks is an array of Hook objects
@@ -788,6 +808,29 @@ type Hooks []Hook
 // can be either JSON or YAML.  The asTemplate parameter causes the file
 // contents to be parsed as a Go text/template prior to unmarshalling.
 func (h *Hooks) LoadFromFile(path string, asTemplate bool) error {
+	return h.LoadFromFileWithOptions(path, asTemplate, false)
+}
+
+// LoadFromFileStrict loads a hook file and rejects fields that are not part of
+// the hook configuration contract. This catches misspelled keys before the
+// server starts while LoadFromFile remains backward compatible.
+func (h *Hooks) LoadFromFileStrict(path string, asTemplate bool) error {
+	return h.LoadFromFileWithOptions(path, asTemplate, true)
+}
+
+// LoadFromFileWithOptions loads hooks from JSON or YAML. When strict is true,
+// unknown object fields are rejected at every nesting level.
+func (h *Hooks) LoadFromFileWithOptions(path string, asTemplate, strict bool) error {
+	return h.loadFromFileWithOptions(path, asTemplate, strict, strict)
+}
+
+// LoadFromFileForValidation loads hooks compatibly while rejecting invalid
+// HTTP method values before normalization. Unknown fields remain accepted.
+func (h *Hooks) LoadFromFileForValidation(path string, asTemplate bool) error {
+	return h.loadFromFileWithOptions(path, asTemplate, false, true)
+}
+
+func (h *Hooks) loadFromFileWithOptions(path string, asTemplate, strict, validateMethods bool) error {
 	if path == "" {
 		return nil
 	}
@@ -800,9 +843,7 @@ func (h *Hooks) LoadFromFile(path string, asTemplate bool) error {
 	}
 
 	if asTemplate {
-		funcMap := template.FuncMap{"getenv": getenv}
-
-		tmpl, err := template.New("hooks").Funcs(funcMap).Parse(string(file))
+		tmpl, err := template.New("hooks").Funcs(templateFunctions()).Parse(string(file))
 		if err != nil {
 			return err
 		}
@@ -817,7 +858,101 @@ func (h *Hooks) LoadFromFile(path string, asTemplate bool) error {
 		file = buf.Bytes()
 	}
 
-	return yaml.Unmarshal(file, h)
+	var err error
+	if strict {
+		jsonFile, conversionErr := yaml.YAMLToJSON(file)
+		if conversionErr != nil {
+			return conversionErr
+		}
+		decoder := json.NewDecoder(bytes.NewReader(jsonFile))
+		decoder.DisallowUnknownFields()
+		err = decoder.Decode(h)
+		if err == nil {
+			var extra any
+			if extraErr := decoder.Decode(&extra); extraErr != io.EOF {
+				if extraErr == nil {
+					err = errors.New("hook file contains multiple JSON values")
+				} else {
+					err = extraErr
+				}
+			}
+		}
+	} else {
+		err = yaml.Unmarshal(file, h)
+	}
+	if err != nil {
+		return err
+	}
+
+	if validateMethods {
+		for i := range *h {
+			for _, method := range (*h)[i].HTTPMethods {
+				if _, valid := normalizeHTTPMethod(method); !valid {
+					return fmt.Errorf("hook %q has invalid HTTP method %q", (*h)[i].ID, method)
+				}
+			}
+		}
+	}
+
+	// 清理和验证所有 hook 的 HTTP 方法
+	for i := range *h {
+		(*h)[i].SanitizeHTTPMethods()
+	}
+
+	return nil
+}
+
+var validHTTPMethods = map[string]bool{
+	"GET":     true,
+	"POST":    true,
+	"PUT":     true,
+	"PATCH":   true,
+	"DELETE":  true,
+	"HEAD":    true,
+	"OPTIONS": true,
+	"CONNECT": true,
+	"TRACE":   true,
+}
+
+func normalizeHTTPMethod(method string) (string, bool) {
+	cleaned := strings.ToUpper(strings.TrimSpace(method))
+	return cleaned, cleaned != "" && validHTTPMethods[cleaned]
+}
+
+// IsValidHTTPMethod reports whether method is one of the HTTP methods accepted
+// by hook and global method allowlists.
+func IsValidHTTPMethod(method string) bool {
+	_, valid := normalizeHTTPMethod(method)
+	return valid
+}
+
+// SanitizeHTTPMethods 清理和验证 HTTP 方法，移除空白字符并转换为大写
+// 同时移除重复的方法和无效的方法
+func (h *Hook) SanitizeHTTPMethods() {
+	if len(h.HTTPMethods) == 0 {
+		return
+	}
+
+	// 使用 map 去重并清理
+	seen := make(map[string]bool)
+	sanitized := make([]string, 0, len(h.HTTPMethods))
+
+	for _, method := range h.HTTPMethods {
+		// 清理：去除空白字符并转换为大写
+		cleaned, valid := normalizeHTTPMethod(method)
+		if !valid {
+			logger.Warnf("invalid HTTP method '%s' for hook %s, ignoring", method, h.ID)
+			continue
+		}
+
+		// 去重
+		if !seen[cleaned] {
+			seen[cleaned] = true
+			sanitized = append(sanitized, cleaned)
+		}
+	}
+
+	h.HTTPMethods = sanitized
 }
 
 // Append appends hooks unless the new hooks contain a hook with an ID that already exists
@@ -927,6 +1062,31 @@ func (r NotRule) Evaluate(req *Request) (bool, error) {
 	return !rv, err
 }
 
+// regexCache 缓存编译后的正则表达式，避免重复编译
+var regexCache sync.Map // map[string]*regexp.Regexp
+
+// getCompiledRegex 获取或编译正则表达式，使用缓存提高性能
+func getCompiledRegex(pattern string) (*regexp.Regexp, error) {
+	if pattern == "" {
+		return nil, errors.New("empty regex pattern")
+	}
+
+	// 尝试从缓存获取
+	if cached, ok := regexCache.Load(pattern); ok {
+		return cached.(*regexp.Regexp), nil
+	}
+
+	// 编译正则表达式
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil, err
+	}
+
+	// 存储到缓存
+	regexCache.Store(pattern, re)
+	return re, nil
+}
+
 // MatchRule will evaluate to true based on the type
 type MatchRule struct {
 	Type      string   `json:"type,omitempty"`
@@ -968,23 +1128,33 @@ func (r MatchRule) Evaluate(req *Request) (bool, error) {
 	if err == nil {
 		switch r.Type {
 		case MatchValue:
+			// 空的期望值几乎总是配置错误（例如模板里的 getenv 读到未设置的环境变量）。
+			// 若放行，任何人提交空参数即可通过校验，因此一律视为不匹配。
+			if r.Value == "" {
+				logger.Warn(`warn: match rule of type "value" has an empty value and never matches; check the hook configuration (use getenvRequired for secrets from the environment)`)
+				return false, nil
+			}
 			return compare(arg, r.Value), nil
 		case MatchRegex:
-			return regexp.MatchString(r.Regex, arg)
+			re, err := getCompiledRegex(r.Regex)
+			if err != nil {
+				return false, err
+			}
+			return re.MatchString(arg), nil
 		case MatchHashSHA1:
-			log.Print(`warn: use of deprecated option payload-hash-sha1; use payload-hmac-sha1 instead`)
+			logger.Warn(`warn: use of deprecated option payload-hash-sha1; use payload-hmac-sha1 instead`)
 			fallthrough
 		case MatchHMACSHA1:
 			_, err := CheckPayloadSignature(req.Body, r.Secret, arg)
 			return err == nil, err
 		case MatchHashSHA256:
-			log.Print(`warn: use of deprecated option payload-hash-sha256: use payload-hmac-sha256 instead`)
+			logger.Warn(`warn: use of deprecated option payload-hash-sha256: use payload-hmac-sha256 instead`)
 			fallthrough
 		case MatchHMACSHA256:
 			_, err := CheckPayloadSignature256(req.Body, r.Secret, arg)
 			return err == nil, err
 		case MatchHashSHA512:
-			log.Print(`warn: use of deprecated option payload-hash-sha512: use payload-hmac-sha512 instead`)
+			logger.Warn(`warn: use of deprecated option payload-hash-sha512: use payload-hmac-sha512 instead`)
 			fallthrough
 		case MatchHMACSHA512:
 			_, err := CheckPayloadSignature512(req.Body, r.Secret, arg)
@@ -995,11 +1165,20 @@ func (r MatchRule) Evaluate(req *Request) (bool, error) {
 }
 
 // compare is a helper function for constant time string comparisons.
+// Uses secure-kit's ConstantTimeEqual for consistent timing behavior.
 func compare(a, b string) bool {
-	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
+	return secure.ConstantTimeEqual(a, b)
 }
 
 // getenv provides a template function to retrieve OS environment variables.
 func getenv(s string) string {
 	return os.Getenv(s)
+}
+
+func getenvRequired(s string) (string, error) {
+	value := os.Getenv(s)
+	if strings.TrimSpace(value) == "" {
+		return "", fmt.Errorf("required environment variable %s is empty", s)
+	}
+	return value, nil
 }

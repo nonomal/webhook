@@ -13,6 +13,8 @@ import (
 	"net/http/httputil"
 	"sort"
 	"strings"
+
+	loggerkit "github.com/soulteary/logger-kit/v3"
 )
 
 // responseDupper tees the response to a buffer and a response writer.
@@ -22,32 +24,34 @@ type responseDupper struct {
 	Status int
 }
 
+// DumperConfig 配置Dumper中间件的行为
+type DumperConfig struct {
+	IncludeRequestBody bool // 是否包含请求体（默认false，避免敏感信息泄露）
+}
+
 // Dumper returns a debug middleware which prints detailed information about
 // incoming requests and outgoing responses including all headers, parameters
-// and bodies.
+// and bodies. 敏感信息会被自动脱敏。
 func Dumper(w io.Writer) func(http.Handler) http.Handler {
+	return DumperWithConfig(w, DumperConfig{
+		IncludeRequestBody: false, // 默认不包含请求体，避免敏感信息泄露
+	})
+}
+
+// DumperWithConfig returns a debug middleware with custom configuration.
+func DumperWithConfig(w io.Writer, config DumperConfig) func(http.Handler) http.Handler {
 	return func(h http.Handler) http.Handler {
 		return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 			buf := &bytes.Buffer{}
-			// Request ID
-			rid := r.Context().Value(RequestIDKey)
-
-			// Dump request
-
-			bd, err := httputil.DumpRequest(r, true)
-			if err != nil {
-				buf.WriteString(fmt.Sprintf("[%s] Error dumping request for debugging: %s\n", rid, err))
+			// Request ID：优先使用本包注入的 ID，否则从 logger-kit 读取
+			rid := GetReqID(r.Context())
+			if rid == "" {
+				rid = loggerkit.RequestIDFromRequest(r)
 			}
 
-			sc := bufio.NewScanner(bytes.NewBuffer(bd))
-			sc.Split(bufio.ScanLines)
-			for sc.Scan() {
-				buf.WriteString(fmt.Sprintf("> [%s] ", rid))
-				buf.WriteString(sc.Text() + "\n")
-			}
+			writeRequestDump(buf, r, rid, config.IncludeRequestBody)
 
-			_, err = w.Write(buf.Bytes())
-			if err != nil {
+			if _, err := w.Write(buf.Bytes()); err != nil {
 				fmt.Println("Error writing to debug writer before buf reset: ", err)
 			}
 			buf.Reset()
@@ -57,36 +61,80 @@ func Dumper(w io.Writer) func(http.Handler) http.Handler {
 			dupper := &responseDupper{ResponseWriter: rw, Buffer: &bytes.Buffer{}}
 			h.ServeHTTP(dupper, r)
 
-			// Response Status
-			buf.WriteString(fmt.Sprintf("< [%s] %d %s\n", rid, dupper.Status, http.StatusText(dupper.Status)))
+			writeResponseDump(buf, dupper, rid, config.IncludeRequestBody)
 
-			// Response Headers
-			keys := make([]string, len(dupper.Header()))
-			i := 0
-			for k := range dupper.Header() {
-				keys[i] = k
-				i++
-			}
-			sort.Strings(keys)
-			for _, k := range keys {
-				buf.WriteString(fmt.Sprintf("< [%s] %s: %s\n", rid, k, strings.Join(dupper.Header()[k], ", ")))
-			}
-
-			// Response Body
-			if dupper.Buffer.Len() > 0 {
-				buf.WriteString(fmt.Sprintf("< [%s]\n", rid))
-				sc = bufio.NewScanner(dupper.Buffer)
-				sc.Split(bufio.ScanLines)
-				for sc.Scan() {
-					buf.WriteString(fmt.Sprintf("< [%s] ", rid))
-					buf.WriteString(sc.Text() + "\n")
-				}
-			}
-			_, err = w.Write(buf.Bytes())
-			if err != nil {
+			if _, err := w.Write(buf.Bytes()); err != nil {
 				fmt.Println("Error writing to debug writer: ", err)
 			}
 		})
+	}
+}
+
+func writeRequestDump(buf *bytes.Buffer, r *http.Request, rid string, includeBody bool) {
+	// Dump request (包含请求体)
+	bd, err := httputil.DumpRequest(r, true)
+	if err != nil {
+		fmt.Fprintf(buf, "[%s] Error dumping request for debugging: %s\n", rid, err)
+	} else {
+		// 脱敏请求转储
+		sanitized := SanitizeDumpRequest(bd, includeBody)
+
+		sc := bufio.NewScanner(bytes.NewBuffer(sanitized))
+		sc.Split(bufio.ScanLines)
+		for sc.Scan() {
+			line := sc.Text()
+			// 如果配置不包含请求体，跳过空行后的内容
+			if !includeBody && line == "" {
+				// 找到空行，停止处理（空行后是请求体）
+				break
+			}
+			fmt.Fprintf(buf, "> [%s] ", rid)
+			buf.WriteString(line + "\n")
+		}
+
+		// 如果不包含请求体，添加提示
+		if !includeBody && len(bd) > 0 {
+			fmt.Fprintf(buf, "> [%s] [Request body omitted for security - use --log-request-body to include]\n", rid)
+		}
+	}
+
+}
+
+func writeResponseDump(buf *bytes.Buffer, dupper *responseDupper, rid string, includeBody bool) {
+	// Response Status
+	fmt.Fprintf(buf, "< [%s] %d %s\n", rid, dupper.Status, http.StatusText(dupper.Status))
+
+	// Response Headers
+	keys := make([]string, len(dupper.Header()))
+	i := 0
+	for k := range dupper.Header() {
+		keys[i] = k
+		i++
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		fmt.Fprintf(buf, "< [%s] %s: %s\n", rid, k, strings.Join(dupper.Header()[k], ", "))
+	}
+
+	// Response Body (脱敏处理)
+	if dupper.Buffer.Len() > 0 {
+		responseBody := dupper.Buffer.Bytes()
+		// 获取响应Content-Type
+		responseContentType := dupper.Header().Get("Content-Type")
+		// 脱敏响应体
+		sanitizedBody := SanitizeRequestBody(responseContentType, responseBody, includeBody)
+
+		if sanitizedBody != "" {
+			fmt.Fprintf(buf, "< [%s]\n", rid)
+			sc := bufio.NewScanner(bytes.NewBufferString(sanitizedBody))
+			sc.Split(bufio.ScanLines)
+			for sc.Scan() {
+				fmt.Fprintf(buf, "< [%s] ", rid)
+				buf.WriteString(sc.Text() + "\n")
+			}
+		} else if !includeBody {
+			fmt.Fprintf(buf, "< [%s] [Response body omitted for security]\n", rid)
+		}
 	}
 }
 

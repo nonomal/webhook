@@ -1,68 +1,129 @@
 # 什么是 WebHook (歪脖虎克)?
 
-[![Release](https://github.com/soulteary/webhook/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/soulteary/webhook/actions/workflows/build.yml) [![CodeQL](https://github.com/soulteary/webhook/actions/workflows/codeql.yml/badge.svg)](https://github.com/soulteary/webhook/actions/workflows/codeql.yml) [![Security Scan](https://github.com/soulteary/webhook/actions/workflows/scan.yml/badge.svg)](https://github.com/soulteary/webhook/actions/workflows/scan.yml) [![Go Report Card](https://goreportcard.com/badge/github.com/soulteary/webhook)](https://goreportcard.com/report/github.com/soulteary/webhook)
+[![Go Test Coverage](./.github/coverage.svg)](./.github/go-test-report.md) [![Go Report Card](./.github/goreportcard.svg)](./.github/goreportcard-report.md) [![Release](https://github.com/soulteary/webhook/actions/workflows/build.yml/badge.svg)](https://github.com/soulteary/webhook/actions/workflows/build.yml) [![CodeQL](https://github.com/soulteary/webhook/actions/workflows/codeql.yml/badge.svg)](https://github.com/soulteary/webhook/actions/workflows/codeql.yml) [![Security Scan](https://github.com/soulteary/webhook/actions/workflows/scan.yml/badge.svg)](https://github.com/soulteary/webhook/actions/workflows/scan.yml) [![Benchmarks](https://github.com/soulteary/webhook/actions/workflows/benchmark.yml/badge.svg?branch=main)](https://github.com/soulteary/webhook/actions/workflows/benchmark.yml)
+
 
  <img src="./docs/logo/logo-600x600.jpg" alt="Webhook" align="left" width="180" />
  
- 歪脖虎克（[WebHook][w]）是一个用 Go 语言编写的轻量可配置的实用工具，它允许你轻松、快速的创建 HTTP 服务（钩子）。你可以使用它来执行配置好的命令。并且还能够将 HTTP 请求中的数据（如请求头内容、请求体以及请求参数）灵活的传递给你配置好的命令、程序。当然，它也允许根据具体的条件规则来便触发钩子。
+ **WebHook（歪脖虎克）** 是面向自托管、边缘节点和内网环境的安全、可观测 webhook-to-command runner。它以兼容 [adnanh/webhook](https://github.com/adnanh/webhook) Hook 配置为目标，并补充命令执行、流量、审计与链路追踪方面的生产控制能力。
 
-举个例子，如果你使用的是 GitHub 或 Gitea，可以使用歪脖虎克设置一个钩子，在每次你推送更改到项目的某个分支时，这个钩子会在你运行服务的设备上运行一个“更新程序部署内容”的脚本。
+## ✨ 核心特性
 
-如果你使用飞书、钉钉、企业微信或者 Slack，你也可以设置一个“传出 Webhook 集成”或“斜杠命令”，来在你的服务器上运行各种命令。我们可以通过聊天工具的“传入 Webhook 集成”功能处理接口的响应内容，直接向你或你的 IM 会话或频道报告执行结果。
+- 🔒 **安全优先**：命令路径白名单、参数验证、严格模式和安全日志记录
+- ⚡ **高性能**：可配置并发、速率限制（含基于 Redis 的分布式限流）与优化的请求处理
+- 🎯 **灵活配置**：支持 JSON 和 YAML 配置文件，支持 Go 模板
+- 🔐 **高级认证**：多种触发规则类型，包括 HMAC 签名验证、IP 白名单和自定义规则
+- 📊 **可观测性**：内置 Prometheus 指标、健康检查端点、可选 OpenAPI 规范（便于 Swagger/客户端生成）、OpenTelemetry 追踪、审计日志与全面日志
+- 🐳 **容器就绪**：官方 Docker 镜像，提供多个变体
+- 🌍 **国际化**：完整的中英文文档支持
+- 🔄 **热重载**：无需重启服务器即可更新钩子配置
 
-歪脖虎克（[WebHook][w]）的项目目标非常简单，**只做它应该做的事情**：
+## 🚀 使用场景
 
-- 接收请求，
-- 解析请求头、请求体和请求参数，
-- 检查钩子指定的运行规则是否得到满足，
-- 最后，通过命令行参数或环境变量将指定的参数传递给指定的命令。
+- **CI/CD 自动化**：当代码推送到特定分支时自动部署应用
+- **服务集成**：连接 GitHub、GitLab、Gitea 等服务到你的基础设施
+- **ChatOps**：与 Slack、飞书、钉钉等聊天平台集成，通过聊天运行命令
+- **监控告警**：触发对系统事件和告警的自动化响应
+- **自定义工作流**：构建适合你需求的自定义自动化工作流
 
-至于具体的命令，从处理数据、存储数据到用远程命令打开空调、关闭电脑，一些都由你做主，你可以实现任何你想要的事情，它只负责在合适的时间点，接受执行指令。
+## 🎯 工作原理
 
-# 快速上手
+WebHook 遵循简单、专注的方法：
 
-如何下载和获得执行程序、如何快速启动程序，开始连接各种应用。
+1. **接收** HTTP 请求（GET、POST 等）
+2. **解析** 请求头、请求体和参数
+3. **验证** 触发规则和条件
+4. **执行** 配置的命令，将请求数据作为参数或环境变量传递
 
-## 软件安装：下载预构建程序
+你执行的命令完全由你决定——从简单脚本到复杂的自动化工作流。
+
+## 兼容性与产品边界
+
+| 范围 | 兼容性 / 行为 |
+|---|---|
+| Hook 配置 | 以兼容 adnanh/webhook 的 JSON/YAML 配置为目标，通常可直接加载；每次升级前仍应执行校验。 |
+| 历史默认行为 | 默认 `compat` Profile 保持现有的宽松 HTTP 方法与安全能力按需开启的行为。 |
+| 生产安全默认值 | `-profile secure` 默认启用仅 POST、严格参数检查、限流、请求 ID 和审计日志，并强制要求 `-allowed-command-paths`。 |
+| 明确边界 | WebHook 负责受控执行本地命令，不承诺持久队列、重试、DLQ 或进程重启后的任务恢复。 |
+
+# 🚀 快速开始
+
+几分钟内即可上手使用 WebHook。
+
+## 安装
+
+### 方式一：Homebrew 或 Go install
+
+```bash
+brew install soulteary/tap/webhook
+
+# 或通过 Go 工具链直接安装
+go install github.com/soulteary/webhook@latest
+```
+
+### 方式二：预编译二进制文件
 
 [![](.github/release.png)](https://github.com/soulteary/webhook/releases)
 
-不同架构的预编译二进制文件可在 [GitHub 发布](https://github.com/soulteary/webhook/releases) 页面获取。
+从 [发布页面](https://github.com/soulteary/webhook/releases) 下载适用于 Linux 和 macOS 的预编译二进制文件。
 
-## 软件安装：Docker
+### 方式三：Docker
 
 ![](.github/dockerhub.png)
 
-你可以使用下面的任一命令来下载本仓库自动构建的可执行程序镜像：
-
 ```bash
+# 最新稳定 Core 镜像
 docker pull soulteary/webhook:latest
-docker pull soulteary/webhook:3.6.3
+
+# 最小化 scratch 镜像（无前缀的 7.4.2 是它的别名）
+docker pull soulteary/webhook:core-7.4.2
+
+# Shell 脚本运行环境
+docker pull soulteary/webhook:runner-7.4.2
+
+# 包含调试和网络工具的运行环境
+docker pull soulteary/webhook:extended-7.4.2
 ```
 
-如果你希望镜像中有一些方便调试的工具，可以使用下面的命令，获取扩展版的镜像：
+| 变体 | 内容 | 适用场景 |
+|---|---|---|
+| `core` | `scratch`、CA 证书和静态 WebHook 可执行文件；不含 Shell | 执行挂载的静态可执行文件，适合作为最小化生产镜像 |
+| `runner` | Alpine、BusyBox 工具、Bash 和 CA 证书 | 常规 Shell 脚本，不内置调试客户端 |
+| `extended` | `runner` 加 curl、jq 和 yq | 排障，以及明确依赖这些工具的脚本 |
+
+所有 Release 镜像均以 UID/GID `65532` 从 `/var/lib/webhook` 运行。无前缀的 `<version>` 和 `latest` 标签指向 `core`。自 7.2.0 起，历史名称 `extend-<version>` 继续作为 `extended-<version>` 的兼容别名；新部署应使用 `extended-*`。
+
+生产环境优先使用 `core` 或 `runner`。`extended` 的软件包和攻击面有意更大，不应只为交互调试方便而选择它。请确保挂载的 Hook、命令和审计目录可由 UID/GID `65532` 读取或写入。完整的标签和迁移约定见[容器镜像](docs/zh-CN/Container-Images.md)。
+
+需要立即发送签名请求时，可使用 [60 秒 Docker Compose 快速体验](example/quickstart/)。
+
+### 方式四：从源码构建
 
 ```bash
-docker pull soulteary/webhook:extend-3.6.3
+git clone https://github.com/soulteary/webhook.git
+cd webhook
+go build
 ```
 
-然后我们可以基于这个镜像来构建和完善我们命令所需要的运行环境。
+## 配置
 
-# 程序配置
+**📚 完整文档请查看[版本化文档站](https://soulteary.github.io/webhook/)、[中文文档](./docs/zh-CN/)或[英文文档](./docs/en-US/)。**
 
-**建议阅读完整文档，来了解程序的具体能力，[中文文档](./docs/zh-CN/)，[英文文档](./docs/en-US/)。**
+启动服务前可以生成、严格校验并诊断配置：
 
----
+```bash
+webhook init
+WEBHOOK_SECRET='替换为随机密钥' webhook validate --strict -template -hooks hooks/hooks.yaml
+WEBHOOK_SECRET='替换为随机密钥' webhook doctor --strict -template -hooks hooks/hooks.yaml
+```
 
-我们可以来定义一些你希望 [webhook][w] 提供 HTTP 服务使用的钩子。
+[Hook JSON Schema](schema/hooks.schema.json) 可用于编辑器自动补全和未知字段检测；命令与 VS Code 配置详见[配置工具](docs/en-US/Configuration-Tools.md)。
 
-[webhook][w] 支持 JSON 或 YAML 配置文件，我们先来看看如何实现 JSON 配置。
+### 基础示例
 
-首先，创建一个名为 hooks.json 的空文件。这个文件将包含 [webhook][w] 将要启动为 HTTP 服务的钩子的数组。查看 [钩子定义](docs/zh-CN/Hook-Definition.md)文档，可以了解钩子可以包含哪些属性，以及如何使用它们的详细描述。
+默认模式下，程序会使用 `./hooks` 目录扫描配置文件。你可以创建 `./hooks/hooks.yaml`（或 `./hooks/hooks.json`）来定义 webhook：
 
-让我们定义一个简单的名为 redeploy-webhook 的钩子，它将运行位于 `/var/scripts/redeploy.sh` 的重新部署脚本。确保你的 bash 脚本在顶部有 `#!/bin/sh`。
-
-我们的 hooks.json 文件将如下所示：
+**示例：简单的部署钩子**
 
 ```json
 [
@@ -82,62 +143,135 @@ docker pull soulteary/webhook:extend-3.6.3
   command-working-directory: "/var/webhook"
 ```
 
-接下来，你可以通过下面的命令来执行 [webhook][w]：
+### 运行 WebHook（默认目录模式）
 
 ```bash
-$ /path/to/webhook -hooks hooks.json -verbose
+./webhook -verbose
 ```
 
-程序将在默认的 9000 端口启动，并提供一个公开可访问的 HTTP 服务地址：
+服务器将在默认的 9000 端口启动。你的钩子将在以下地址可用：
 
-```bash
+```
 http://yourserver:9000/hooks/redeploy-webhook
 ```
 
-查看 [配置参数](docs/zh-CN/CLI-ENV.md) 文档，可以了解如何在启动 [webhook][w] 时设置 IP、端口以及其它设置，例如钩子的热重载，详细输出等。
+如需继续使用单文件模式，仍可显式指定：
 
-当有任何 HTTP GET 或 POST 请求访问到服务地址后，你设置的重新部署脚本将被执行。
+```bash
+./webhook -hooks hooks.json -verbose
+```
 
-不过，像这样定义的钩子可能会对你的系统构成安全威胁，因为任何知道你端点的人都可以发送请求并执行命令。为了防止这种情况，你可以使用钩子的 "trigger-rule" 属性来指定触发钩子的确切条件。例如，你可以使用它们添加一个秘密参数，必须提供这个参数才能成功触发钩子。请查看 [钩子匹配规则](docs/zh-CN/Hook-Rules.md)文档，来获取可用规则及其使用方法的详细列表。
+### 保护你的钩子
 
-## 表单数据
+**重要提示**：上面的示例没有身份验证。在生产环境中请始终使用触发规则！
 
-[webhook][w] 提供了对表单数据的有限解析支持。
+**示例：使用 HMAC 请求头的安全钩子**
 
-表单数据通常可以包含两种类型的部分：值和文件。
-所有表单 _值_ 会自动添加到 `payload` 范围内。
-使用 `parse-parameters-as-json` 设置将给定值解析为 JSON。
-除非符合以下标准之一，否则所有文件都会被忽略：
+```json
+[
+  {
+    "id": "secure-deploy",
+    "execute-command": "/var/scripts/deploy.sh",
+    "http-methods": ["POST"],
+    "trigger-rule": {
+      "match": {
+        "type": "payload-hmac-sha256",
+        "secret": "replace-with-a-long-random-secret",
+        "parameter": {
+          "source": "header",
+          "name": "X-Webhook-Signature"
+        }
+      }
+    }
+  }
+]
+```
 
-1.  `Content-Type` 标头是 `application/json`。
-2.  部分在 `parse-parameters-as-json` 设置中被命名。
+使用 Secure Profile 启动（该 Profile 强制要求命令白名单）：
 
-在任一情况下，给定的文件部分将被解析为 JSON 并添加到 payload 映射中。
+```bash
+./webhook -profile secure \
+  -allowed-command-paths=/var/scripts \
+  -hooks hooks.json
+```
 
-## 模版
+发送原始请求体时提供 `X-Webhook-Signature: sha256=<HMAC-SHA256 十六进制值>`。建议通过[配置模板](docs/zh-CN/Templates.md)从环境变量读取密钥，避免将其提交到仓库。与 URL 查询参数 Token 不同，签名不会被复制到 URL、访问日志或浏览器历史中。
 
-当使用 `-template` [命令行参数](docs/zh-CN/CLI-ENV.md)时，[webhook][w] 可以将钩子配置文件解析为 Go 模板。有关模板使用的更多详情，请查看[配置模版](docs/zh-CN/Templates.md)。
+更多安全选项，请查看：
+- [安全最佳实践](docs/zh-CN/Security-Best-Practices.md) - 全面的安全指南
+- [钩子匹配规则](docs/zh-CN/Hook-Rules.md) - 所有可用的触发规则
+- [安全策略](SECURITY.md) - 内置安全功能
 
-## 使用 HTTPS
+## 其他功能
 
-[webhook][w] 默认使用 http 提供服务。如果你希望 [webhook][w] 使用 https 提供 HTTPS 服务，更简单的方案是使用反向代理或者使用 traefik 等服务来提供 HTTPS 服务。
+- **表单数据支持**：解析 multipart 表单数据和文件上传 - 查看 [表单数据](docs/zh-CN/Referencing-Request-Values.md)
+- **模板支持**：使用 `-template` 标志在配置文件中使用 Go 模板 - 查看 [配置模版](docs/zh-CN/Templates.md)
+- **Config UI**：同一二进制，按参数切换。使用 `-config-ui` 启用配置生成 Web UI（建议仅在调试或内网使用）；与主服务共用端口（默认 `9000`），可用 `-config-ui-path` 修改路径（尾斜杠会归一化）。目录模式（默认 `./hooks` 或显式 `-hooks-dir`）下，UI 可将生成的配置直接保存到目录，保存后可立即调用生成的 URL 验证；显式 `-hooks` 单文件模式下，仍可生成/下载但不会提供目录保存。`-urlprefix` 会影响 UI 中展示的调用 URL。详见 [配置参数](docs/zh-CN/Webhook-Parameters.md) 与 [Config UI 说明](cmd/README.md)。
+- **OwlMail 联动**：接收 [OwlMail](https://github.com/soulteary/owlmail) 的签名邮件事件，使用 HMAC-SHA256 验证请求体、映射投递元数据用于链路关联，并执行受控命令。参见[联动指南](docs/zh-CN/OwlMail-Integration.md)和[可运行示例](example/owlmail/)。
+- **Provider 配方**：提供由 CI 端到端验证的 GitHub、GitLab、Gitea、Harbor 和 Alertmanager 配置，见 [example/providers](example/providers/)。
+- **HTTPS**：使用反向代理（nginx、Traefik、Caddy）提供 HTTPS 支持
+- **CORS**：使用 `-header name=value` 设置自定义响应头，包括 CORS 响应头
+- **热重载**：使用 `-hotreload` 或 `kill -USR1` 无需重启即可更新配置
 
-## 跨域 CORS 请求头
+更多示例和用例，请查看 [钩子示例](docs/zh-CN/Hook-Examples.md)。示例配置与用法（hooks、飞书、多实例和 OwlMail）见 [example/](example/) 目录。
 
-如果你想设置 CORS 头，可以在启动 [webhook][w] 时使用 `-header name=value` 标志来设置将随每个响应返回的适当 CORS 头。
+## 文档
 
-## 使用示例
+### 核心文档
+- [钩子定义](docs/zh-CN/Hook-Definition.md) - 完整的钩子配置参考
+- [Config UI](cmd/README.md) - 配置生成器（运行 `go run . -config-ui` 启用）
+- [OwlMail 联动](docs/zh-CN/OwlMail-Integration.md) - 带签名的邮件事件转发与可运行 Compose 示例
+- [钩子匹配规则](docs/zh-CN/Hook-Rules.md) - 触发规则和条件
+- [配置参数](docs/zh-CN/Webhook-Parameters.md) - 命令行参数和配置
+- [配置模版](docs/zh-CN/Templates.md) - 在配置中使用 Go 模板
+- [请求值引用](docs/zh-CN/Referencing-Request-Values.md) - 访问请求数据
+- [钩子示例](docs/zh-CN/Hook-Examples.md) - 实用示例和用例
 
-查看 [钩子示例](docs/zh-CN/Hook-Examples.md) 来了解各种使用方法。
+### 高级主题
+- [API 参考](docs/zh-CN/API-Reference.md) - 完整的 API 文档，包含所有端点
+- [安全最佳实践](docs/zh-CN/Security-Best-Practices.md) - 全面的安全指南
+- [性能调优](docs/zh-CN/Performance-Tuning.md) - 性能优化指南
+- [测试指南](docs/zh-CN/Testing-Guide.md) - 如何运行测试、生成覆盖率报告以及关键测试场景
+- [故障排查](docs/zh-CN/Troubleshooting.md) - 常见问题和解决方案
+- [迁移指南](docs/zh-CN/Migration-Guide.md) - 从先前版本升级
 
-# 为什么要作一个开源软件的分叉
+### 安全
+- [安全策略](SECURITY.md) - 安全功能和漏洞报告
 
-主要有两个原因：
+### Release 完整性
 
-1. 原作者维护的 `webhook` 程序版本，是从比较陈旧的 Go 程序版本慢慢升级上来的。
-  - 其中，包含了许多不再被需要的内容，以及非常多的安全问题亟待修正。
+Tag Release 会发布 SPDX SBOM、Checksum 文件的 Keyless Sigstore Bundle、已签名的多架构容器 Manifest，以及 GitHub 构建来源证明。验证示例：
 
-2. 我在几年前曾经提交过一个[改进版本的 PR](https://github.com/adnanh/webhook/pull/570)，但是因为种种原因被作者忽略，**与其继续使用明知道不可靠的程序，不如将它变的可靠。**
-  - 这样，除了更容易从社区合并未被原始仓库作者合并的社区功能外，还可以快速对有安全风险的依赖作更新。除此之外，我希望这个程序接下来能够中文更加友好，包括文档。
+```bash
+gh attestation verify webhook_7.4.2_linux_amd64.tar.gz -R soulteary/webhook
+
+cosign verify-blob \
+  --bundle webhook_7.4.2_checksums.txt.sigstore.json \
+  --certificate-identity-regexp='^https://github.com/soulteary/webhook/.github/workflows/build.yml@refs/tags/.+$' \
+  --certificate-oidc-issuer='https://token.actions.githubusercontent.com' \
+  webhook_7.4.2_checksums.txt
+
+cosign verify \
+  --certificate-identity='https://github.com/soulteary/webhook/.github/workflows/build.yml@refs/tags/7.4.2' \
+  --certificate-oidc-issuer='https://token.actions.githubusercontent.com' \
+  ghcr.io/soulteary/webhook:runner-7.4.2
+```
+
+## 关于此 Fork
+
+本项目是原始 [webhook](https://github.com/adnanh/webhook) 项目的维护分支。当前支持版本为 7.x，版本支持情况见 [SECURITY.md](SECURITY.md)。
+
+该分支专注于：
+
+- **安全性**：定期安全更新、漏洞修复和增强的安全功能
+- **维护性**：积极开发、依赖更新和错误修复
+- **功能**：社区驱动的改进和新功能
+- **文档**：完整的中英文文档
+
+我们的目标是为社区提供一个可靠、安全且维护良好的 webhook 服务器。
+
+几年前，我曾经提交过一个[改进版本的 PR](https://github.com/adnanh/webhook/pull/570)，但是因为种种原因被作者忽略，目前原始项目的版本和维护也一直停留在 2024 年，**与其继续使用明知道不可靠的程序，不如将它变的可靠。**
+
+除了更容易从社区合并未被原始仓库作者合并的社区功能外，还可以快速对有安全风险的依赖作更新，并且文档友好、利于调试，能够快速上手。
 
 [w]: https://github.com/soulteary/webhook
